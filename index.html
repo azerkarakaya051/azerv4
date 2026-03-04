@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>Virtual Closet AI | Master Pro</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils"></script>
+
+    <style>
+        :root { --p: #6c5ce7; --a: #00ff88; --dark: #0a0a0a; --glass: rgba(255, 255, 255, 0.1); }
+        * { box-sizing: border-box; font-family: 'Inter', sans-serif; }
+        body { margin: 0; background: var(--dark); color: white; overflow: hidden; }
+
+        .app-container { position: relative; width: 100vw; height: 100vh; }
+        
+        /* Ekranlar */
+        .screen { 
+            position: fixed; inset: 0; display: none; flex-direction: column; 
+            align-items: center; justify-content: center; padding: 40px; 
+            background: linear-gradient(135deg, #0f0c29, #302b63, #24243e); 
+            z-index: 100; text-align: center;
+        }
+        .screen.active { display: flex; }
+
+        /* Form Elemanları */
+        .glass-box { background: var(--glass); backdrop-filter: blur(15px); padding: 30px; border-radius: 25px; border: 1px solid rgba(255,255,255,0.1); width: 100%; max-width: 400px; }
+        input, select { 
+            width: 100%; padding: 15px; margin: 10px 0; border-radius: 12px; border: none; 
+            background: rgba(0,0,0,0.3); color: white; outline: none; border: 1px solid #444;
+        }
+        button { 
+            width: 100%; padding: 16px; background: var(--p); color: white; border: none; 
+            border-radius: 12px; font-weight: bold; cursor: pointer; margin-top: 15px;
+            box-shadow: 0 10px 20px rgba(108, 92, 231, 0.3);
+        }
+
+        /* Avatar Başlık Seçici */
+        .head-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 20px 0; }
+        .head-item { 
+            background: rgba(255,255,255,0.05); padding: 15px; border-radius: 15px; 
+            cursor: pointer; border: 2px solid transparent; transition: 0.3s;
+        }
+        .head-item.active { border-color: var(--a); background: rgba(0,255,136,0.1); }
+
+        /* Kamera Alanı */
+        #camera-layer { position: fixed; inset: 0; display: none; }
+        canvas { width: 100%; height: 100%; transform: scaleX(-1); object-fit: cover; }
+        video { display: none; }
+
+        .hud { position: absolute; top: 20px; left: 20px; z-index: 110; pointer-events: none; }
+        .badge { background: rgba(0,0,0,0.8); padding: 8px 15px; border-radius: 50px; font-size: 11px; color: var(--a); border: 1px solid var(--a); }
+    </style>
+</head>
+<body>
+
+    <div class="app-container">
+
+        <div class="screen active" id="scr-signup">
+            <div class="glass-box">
+                <h2>🚀 Başlayalım</h2>
+                <p style="font-size: 13px; opacity: 0.7;">Önce hesabınızı oluşturun</p>
+                <input type="text" id="reg-user" placeholder="Kullanıcı Adı">
+                <input type="password" id="reg-pass" placeholder="Şifre">
+                <button onclick="saveAndNext('scr-signup', 'scr-login')">Kayıt Ol</button>
+            </div>
+        </div>
+
+        <div class="screen" id="scr-login">
+            <div class="glass-box">
+                <h2>Giriş Yap</h2>
+                <input type="text" id="log-user" placeholder="Kullanıcı Adı">
+                <input type="password" id="log-pass" placeholder="Şifre">
+                <button onclick="checkLogin()">Sisteme Gir</button>
+            </div>
+        </div>
+
+        <div class="screen" id="scr-verify">
+            <div class="glass-box">
+                <h2>📱 Doğrulama</h2>
+                <p style="font-size: 13px;">Mail ve Telefon eşleşmesi</p>
+                <input type="email" id="u-mail" placeholder="E-posta Adresi">
+                <input type="tel" id="u-phone" placeholder="Telefon (5xx...)">
+                <button onclick="showScreen('scr-verify', 'scr-model')">Eşleştir ve Devam Et</button>
+            </div>
+        </div>
+
+        <div class="screen" id="scr-model">
+            <div class="glass-box">
+                <h2>🧬 Modelleme Verileri</h2>
+                <select id="u-gender">
+                    <option value="">Cinsiyet Seçiniz</option>
+                    <option value="male">Erkek</option>
+                    <option value="female">Kadın</option>
+                </select>
+                <input type="number" id="u-age" placeholder="Yaşınız">
+                <input type="number" id="u-h" placeholder="Boy (cm)">
+                <input type="number" id="u-w" placeholder="Kilo (kg)">
+                <button onclick="showScreen('scr-model', 'scr-avatar')">Fiziksel Profili Kaydet</button>
+            </div>
+        </div>
+
+        <div class="screen" id="scr-avatar">
+            <div class="glass-box">
+                <h2>🎭 Avatar Modu</h2>
+                <p style="font-size: 12px;">Kamera için bir kafa modeli seçin</p>
+                <div class="head-grid">
+                    <div class="head-item active" onclick="setHead('robot', this)">🤖<br>Robot</div>
+                    <div class="head-item" onclick="setHead('animal', this)">🦊<br>Hayvan</div>
+                    <div class="head-item" onclick="setHead('zombie', this)">🧟<br>Zombi</div>
+                    <div class="head-item" onclick="setHead('anime', this)">👺<br>Anime</div>
+                </div>
+                <button onclick="initAICamera()">Sanal Kabini Aç</button>
+            </div>
+        </div>
+
+        <div id="camera-layer">
+            <video id="input_video" playsinline></video>
+            <canvas id="output_canvas"></canvas>
+            <div class="hud">
+                <div class="badge" id="ai-info">SİSTEM ANALİZİ: BEKLENİYOR...</div>
+            </div>
+        </div>
+
+    </div>
+
+<script>
+    let activeHead = 'robot';
+    let db = { user: "", pass: "" };
+
+    // Navigasyon Fonksiyonları
+    function showScreen(curr, next) {
+        document.getElementById(curr).classList.remove('active');
+        document.getElementById(next).classList.add('active');
+    }
+
+    function saveAndNext(curr, next) {
+        db.user = document.getElementById('reg-user').value;
+        db.pass = document.getElementById('reg-pass').value;
+        if(!db.user || !db.pass) return alert("Lütfen alanları doldurun!");
+        showScreen(curr, next);
+    }
+
+    function checkLogin() {
+        let u = document.getElementById('log-user').value;
+        let p = document.getElementById('log-pass').value;
+        if(u === db.user && p === db.pass) showScreen('scr-login', 'scr-verify');
+        else alert("Hatalı bilgiler!");
+    }
+
+    function setHead(type, el) {
+        activeHead = type;
+        document.querySelectorAll('.head-item').forEach(i => i.classList.remove('active'));
+        el.classList.add('active');
+    }
+
+    // AI Kamera ve Maske Entegrasyonu
+    async function initAICamera() {
+        document.getElementById('scr-avatar').classList.remove('active');
+        document.getElementById('camera-layer').style.display = 'block';
+
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+
+        const pose = new Pose({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+        });
+
+        pose.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence: 0.5 });
+
+        pose.onResults((results) => {
+            document.getElementById('ai-info').innerText = "AI AKTİF | KULLANICI: " + db.user.toUpperCase();
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.poseLandmarks) {
+                // 1. İskelet Çizimi (Vücut Takibi)
+                drawConnectors(canvasCtx, results.poseLandmarks, POSE_CONNECTIONS, {color: '#6c5ce7', lineWidth: 2});
+
+                // 2. Kafa Modeli Entegrasyonu
+                const nose = results.poseLandmarks[0]; // Burun noktası
+                const headWidth = Math.abs(results.poseLandmarks[7].x - results.poseLandmarks[8].x) * canvasElement.width * 2.5;
+                
+                const headX = nose.x * canvasElement.width;
+                const headY = nose.y * canvasElement.height;
+
+                // Seçilen Maskeyi Çiz
+                drawMask(canvasCtx, headX, headY, headWidth);
+            }
+            canvasCtx.restore();
+        });
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                canvasElement.width = videoElement.videoWidth;
+                canvasElement.height = videoElement.videoHeight;
+                await pose.send({image: videoElement});
+            },
+            width: 1280, height: 720
+        });
+        camera.start();
+    }
+
+    function drawMask(ctx, x, y, size) {
+        ctx.font = `${size}px serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        
+        let emoji = '🤖';
+        if(activeHead === 'animal') emoji = '🦊';
+        if(activeHead === 'zombie') emoji = '🧟';
+        if(activeHead === 'anime') emoji = '👺';
+        
+        ctx.fillText(emoji, x, y - (size/4));
+    }
+</script>
+</body>
+</html>
